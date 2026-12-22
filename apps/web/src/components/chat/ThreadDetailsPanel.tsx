@@ -27,6 +27,7 @@ import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
   ThreadDetailsContext,
+  ThreadDetailsLastUsage,
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
@@ -349,6 +350,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               cwd={props.gitCwd}
             />
           ) : null,
+          lastUsage:
+            visible.lastUsage && props.usage.lastTurn ? (
+              <ThreadDetailsLastUsage usage={props.usage.lastTurn} />
+            ) : null,
           context:
             visible.context && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />

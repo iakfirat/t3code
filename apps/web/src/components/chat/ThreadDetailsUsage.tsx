@@ -16,6 +16,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatDuration as formatTurnDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
@@ -26,10 +27,14 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import { useTurnQuotaShares } from "../../hooks/useTurnQuotaShares";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type {
+  ContextWindowSnapshot,
+  LastTurnUsage,
+} from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -72,6 +77,7 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly lastTurn: LastTurnUsage | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -92,7 +98,7 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+}: Omit<ThreadDetailsUsageInput, "contextWindow" | "lastTurn"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
 }) {
@@ -414,6 +420,80 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
+      </div>
+    </ThreadDetailsSection>
+  );
+}
+
+/** What this thread's newest finished turn took, and its share of the subscription limits. */
+export function ThreadDetailsLastUsage({ usage }: { readonly usage: LastTurnUsage }) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const anchor = useRef<HTMLDivElement>(null);
+  const shares = useTurnQuotaShares(usage.runId);
+  const { tokens } = usage;
+  const duration = formatTurnDuration(usage.durationMs, m);
+  const fresh =
+    tokens && formatContextWindowTokens(tokens.input - tokens.cachedInput + tokens.output, locale);
+  const label = gt`Last usage`;
+  return (
+    <ThreadDetailsSection
+      headingId="thread-details-last-usage-heading"
+      title={label}
+      showHeading={false}
+      data-thread-details-compact-rows
+    >
+      <div
+        ref={anchor}
+        className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 gap-y-1 text-xs"
+      >
+        <UsageRow
+          label={label}
+          fill={null}
+          tone={null}
+          value={[gt`Turn ${{ turn: usage.turn }}`, duration, ...(fresh ? [fresh] : [])].join(
+            " · ",
+          )}
+          tooltip={
+            <>
+              <span className="text-foreground">
+                {gt`Turn ${{ turn: usage.turn }} took ${{ duration }}`}
+              </span>
+              {tokens ? (
+                <>
+                  <span className="text-muted-foreground">
+                    {gt`Input: ${{ tokens: tokens.input.toLocaleString(locale) }}, ${{ cached: tokens.cachedInput.toLocaleString(locale) }} cached`}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {gt`Output: ${{ tokens: tokens.output.toLocaleString(locale) }}`}
+                  </span>
+                </>
+              ) : (
+                <span className="text-muted-foreground">{gt`No token data`}</span>
+              )}
+              {usage.hasSubagents ? (
+                <span className="text-muted-foreground">{gt`Subagents not included`}</span>
+              ) : null}
+            </>
+          }
+        />
+        {shares?.length ? (
+          <div className="col-span-3 mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
+            {shares.map((window) => (
+              <LimitRow
+                key={window.id}
+                anchor={anchor}
+                reading={limitReading(window, 0, true)}
+                now={0}
+                accountLabel={undefined}
+                showUsed
+              />
+            ))}
+          </div>
+        ) : shares ? (
+          <p className="col-span-3 px-3 text-muted-foreground">{gt`Quota share not reported`}</p>
+        ) : null}
       </div>
     </ThreadDetailsSection>
   );

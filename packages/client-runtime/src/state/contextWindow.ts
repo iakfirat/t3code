@@ -60,6 +60,52 @@ export function keptProviderTurns(
   );
 }
 
+export interface LastTurnUsage {
+  readonly runId: ThreadStructure["runs"][number]["id"];
+  readonly turn: number;
+  readonly durationMs: number;
+  /** Null when the provider reported no usable counters. */
+  readonly tokens: {
+    readonly input: number;
+    readonly cachedInput: number;
+    readonly output: number;
+  } | null;
+  readonly hasSubagents: boolean;
+}
+
+/** What the thread's newest finished turn took. A rewound turn no longer counts. */
+export function deriveLastTurnUsage(
+  projection: Pick<ThreadStructure, "providerTurns" | "runs"> | null | undefined,
+): LastTurnUsage | null {
+  let last: ThreadStructure["runs"][number] | null = null;
+  for (const run of projection?.runs ?? []) {
+    if (run.startedAt === null || run.completedAt === null || run.status === "rolled_back")
+      continue;
+    if (last === null || run.ordinal > last.ordinal) last = run;
+  }
+  if (projection == null || last === null || last.startedAt === null || last.completedAt === null)
+    return null;
+  const attemptId = last.activeAttemptId;
+  const usage = projection.providerTurns.findLast(
+    (turn) => attemptId !== null && turn.runAttemptId === attemptId,
+  )?.turnTokenUsage;
+  const input = usage?.inputTokens ?? 0;
+  const output = usage?.outputTokens ?? 0;
+  return {
+    runId: last.id,
+    turn: last.ordinal,
+    durationMs: Math.max(
+      0,
+      DateTime.toEpochMillis(last.completedAt) - DateTime.toEpochMillis(last.startedAt),
+    ),
+    tokens:
+      input + output > 0
+        ? { input, cachedInput: Math.min(input, usage?.cachedInputTokens ?? 0), output }
+        : null,
+    hasSubagents: usage?.hasSubagents ?? false,
+  };
+}
+
 /**
  * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
  * the previous provider's report behind. Without an active provider thread, every turn is a candidate.

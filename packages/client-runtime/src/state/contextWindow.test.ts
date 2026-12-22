@@ -14,7 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, deriveLastTurnUsage } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -202,5 +202,49 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("deriveLastTurnUsage", () => {
+  const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, 30, 14, 0, second));
+  const run = (ordinal: number, status: string, completedAt: DateTime.Utc | null) => ({
+    id: RunId.make(`run-${ordinal}`),
+    ordinal,
+    status,
+    activeAttemptId: `attempt-${ordinal}`,
+    startedAt: at(ordinal * 10),
+    completedAt,
+  });
+  const derive = (runs: ReadonlyArray<ReturnType<typeof run>>, turnTokenUsage?: object) =>
+    deriveLastTurnUsage({
+      runs,
+      providerTurns: runs.map((entry) => ({
+        runAttemptId: entry.activeAttemptId,
+        ...(turnTokenUsage ? { turnTokenUsage } : {}),
+      })),
+    } as unknown as Parameters<typeof deriveLastTurnUsage>[0]);
+  const counters = { inputTokens: 900, cachedInputTokens: 700, outputTokens: 50 };
+
+  it("reports the newest finished turn while a later one runs or was rewound", () => {
+    const runs = [
+      run(1, "completed", at(14)),
+      run(2, "completed", at(27)),
+      run(3, "rolled_back", at(35)),
+      run(4, "running", null),
+    ];
+    expect(derive(runs, { ...counters, hasSubagents: true })).toEqual({
+      runId: "run-2",
+      turn: 2,
+      durationMs: 7_000,
+      tokens: { input: 900, cachedInput: 700, output: 50 },
+      hasSubagents: true,
+    });
+  });
+
+  it("treats missing or all-zero counters as unknown", () => {
+    const runs = [run(1, "completed", at(14))];
+    expect(derive(runs)?.tokens).toBeNull();
+    expect(derive(runs, { inputTokens: 0, outputTokens: 0 })?.tokens).toBeNull();
+    expect(derive([run(1, "running", null)])).toBeNull();
   });
 });
